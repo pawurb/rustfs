@@ -2073,6 +2073,53 @@
       "disposition": "Explicit immutable candidate stage",
       "monitor_reason": "Operator-requested release stage has no periodic freshness obligation.",
       "origin": "release-candidate-migration"
+    },
+    {
+      "workflow": ".github/workflows/hotpath-benchmark.yml",
+      "name": "hotpath benchmark",
+      "roles": [
+        "pr"
+      ],
+      "events": [
+        "push",
+        "pull_request"
+      ],
+      "cadence": "event",
+      "timezone": "UTC",
+      "schedule": [],
+      "owner": "@pawurb",
+      "policy": "active",
+      "monitor": "none",
+      "result_owner": "hotpath-benchmark.yml",
+      "disposition": "hotpath-cloud Criterion benchmarks of rustfs-ecstore on ubuntu-26.04, compared on pull requests against main",
+      "monitor_reason": "Event-driven or operator-requested work has no periodic freshness obligation.",
+      "origin": "added"
+    },
+    {
+      "workflow": ".github/workflows/hotpath-recurring-benchmark.yml",
+      "name": "hotpath-cloud recurring benchmark",
+      "roles": [
+        "periodic",
+        "manual"
+      ],
+      "events": [
+        "schedule",
+        "workflow_dispatch"
+      ],
+      "cadence": "nightly",
+      "timezone": "UTC",
+      "schedule": [
+        "37 4 * * *"
+      ],
+      "owner": "@pawurb",
+      "policy": "active",
+      "monitor": "workflow",
+      "max_age_hours": 36,
+      "never_ran_grace_until": "2026-12-18T00:00:00Z",
+      "result_owner": "hotpath-recurring-benchmark.yml",
+      "disposition": "daily hotpath-cloud regression checks of the rustfs-ecstore encode and decode benchmarks on ubuntu-26.04",
+      "failure_owner": "watchdog",
+      "origin": "added"
     }
   ]
 }

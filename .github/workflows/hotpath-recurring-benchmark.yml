@@ -1,0 +1,96 @@
+name: hotpath-cloud recurring benchmark
+
+on:
+  schedule:
+    - cron: "37 4 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+# Daily regression checks on main: every run of a benchmark is compared with
+# the previous run of its scheduled series in hotpath-cloud, under
+# hotpath/recurring-policy.toml. A regression is reported, never a failed job.
+#
+# One build runs twice: natively for timing and allocations, then under
+# Callgrind, which merges the native report into its own and uploads it.
+# HOTPATH_SCHEDULED makes a manual run join the scheduled series.
+jobs:
+  benchmark:
+    name: benchmark (${{ matrix.benchmark }})
+    # Hosted runner; the image is pinned because the Valgrind package below is.
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - benchmark: encode_pipeline_128KB
+            bench: single_block_non_inline_benchmark
+            id: single_block_non_inline_write_path/encode_pipeline/payload=128KB_4+2_block=128KB
+            iterations: 1000
+          - benchmark: streaming_decode_4MB
+            bench: erasure_benchmark
+            id: streaming_decode/decode/4+2_4096KB_64KB-block_verify-true
+            iterations: 100
+    concurrency:
+      group: hotpath-recurring-benchmark-${{ matrix.benchmark }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write # the upload authenticates with the job's OIDC token
+    env:
+      HOTPATH_SCHEDULED: "true"
+      HOTPATH_BENCHMARK: ${{ matrix.benchmark }}
+      HOTPATH_POLICY_PATH: hotpath/recurring-policy.toml
+      HOTPATH_USER_METADATA: runner=Linux-X64,toolchain=1.99.0,profile=hotpath,valgrind=3.26.0
+      HOTPATH_OUTPUT_FORMAT: json
+      HOTPATH_CRITERION_ITERATIONS: ${{ matrix.iterations }}
+      # Instruction counts depend on the toolchain; pin the MSRV, not `stable`.
+      RUSTUP_TOOLCHAIN: "1.99.0"
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # master
+        with:
+          toolchain: "1.99.0"
+      # No rust-cache: a cold nightly build is fine and keeps the repo cache free.
+      - name: Install valgrind
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y valgrind=1:3.26.0-0ubuntu1
+          valgrind --version
+      - name: Build benchmark
+        id: build
+        run: |
+          cargo build --locked --profile hotpath -p rustfs-ecstore --bench ${{ matrix.bench }} \
+            --features hotpath-alloc,hotpath-cloud,hotpath-callgrind
+          bin=$(cargo build -q --locked --profile hotpath -p rustfs-ecstore --bench ${{ matrix.bench }} \
+            --features hotpath-alloc,hotpath-cloud,hotpath-callgrind --message-format=json \
+            | jq -r 'select(.reason == "compiler-artifact" and (.target.kind | index("bench"))) | .executable')
+          test -x "$bin"
+          echo "bin=$bin" >> "$GITHUB_OUTPUT"
+      - name: Run benchmark natively
+        env:
+          HOTPATH_OUTPUT_PATH: ${{ runner.temp }}/native.json
+        run: ${{ steps.build.outputs.bin }} --bench --test --exact '${{ matrix.id }}'
+      - name: Run benchmark under Callgrind and upload the merged report
+        env:
+          HOTPATH_UPLOAD: fail-on-error
+          HOTPATH_UPLOAD_RESPONSE_PATH: ${{ github.workspace }}/upload.json
+          HOTPATH_OUTPUT_PATH: ${{ runner.temp }}/merged.json
+          HOTPATH_MERGE_REPORT: ${{ runner.temp }}/native.json
+          HOTPATH_CALLGRIND_OUT_FILE: ${{ runner.temp }}/callgrind.out.%p
+        run: |
+          valgrind -q --tool=callgrind --instr-atstart=no \
+            --callgrind-out-file="$HOTPATH_CALLGRIND_OUT_FILE" \
+            ${{ steps.build.outputs.bin }} --bench --test --exact '${{ matrix.id }}'
+          test -s "$HOTPATH_UPLOAD_RESPONSE_PATH"
+          jq -e --arg id '${{ matrix.id }}' '.meta.run == "merged" and (.functions_icount.data | length > 0) and (.functions_timing.data | length > 0) and .meta.criterion.benchmark == $id' \
+            "$HOTPATH_OUTPUT_PATH" > /dev/null
+      - name: Print the verdict
+        if: always()
+        run: |
+          if [ -s upload.json ]; then
+            jq '{baseline, verdict, dashboard_url}' upload.json
+          else
+            echo "no upload response, so no verdict"
+          fi

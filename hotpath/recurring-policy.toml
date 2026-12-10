@@ -1,0 +1,29 @@
+# Policy for hotpath-recurring-benchmark.yml: each daily run of main is
+# compared with the previous one. Instruction counts and allocations are
+# near-deterministic, so their regressions are the ones that count; timing on
+# hosted runners is too noisy and is kept as context only.
+#
+# Docs: https://hotpath.rs/regression_policy
+
+[functions]
+min_percent_total = 2
+
+[functions.icount]
+judged = true
+fail_check = true
+min_percent_change = 3
+metrics = ["avg", "total"]
+min_calls = 1
+
+[functions.alloc]
+judged = true
+fail_check = true
+min_percent_change = 20
+metrics = ["avg", "total"]
+min_calls = 1
+
+[functions.timing]
+judged = false
+min_percent_change = 50
+metrics = ["avg", "total"]
+min_calls = 1
